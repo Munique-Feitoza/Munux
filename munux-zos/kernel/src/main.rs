@@ -17,6 +17,7 @@
 use core::panic::PanicInfo;
 
 mod jes;
+mod spool;
 
 // ---------------------------------------------------------------------------
 // Entry + baixo nível (Assembly): entrada, Service Call + espera, handler da

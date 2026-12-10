@@ -13,6 +13,7 @@
 
 use crate::console_write as w;
 use crate::console_write_u32_pad as wpad;
+use crate::spool::{Spool, SpoolKind};
 
 const MAX_ASID: usize = 8;
 const MAX_JOBS: usize = 16;
@@ -43,12 +44,15 @@ struct Job {
     state: JobState,
     asid: u16, // espaço de endereçamento atribuído
     steps: u8, // simulação de trabalho: número de passos
+    sysin: Option<usize>,
+    sysout: Option<usize>,
 }
 
-/// O subsistema de entrada de jobs: pool de address spaces + fila de jobs.
+/// O subsistema de entrada de jobs: pool de address spaces, fila de jobs e spool.
 struct Jes {
     spaces: [AddressSpace; MAX_ASID],
     jobs: [Option<Job>; MAX_JOBS],
+    spool: Spool,
     next_job_no: u32,
 }
 
@@ -64,16 +68,36 @@ impl Jes {
         Jes {
             spaces,
             jobs: [None; MAX_JOBS],
+            spool: Spool::new(),
             next_job_no: 1,
         }
     }
 
-    /// Submete um job (entra na fila INPUT). Devolve o número, ou 0 se cheio.
-    fn submit(&mut self, name: &[u8; 8], class: u8, priority: u8, steps: u8) -> u32 {
+    /// Submete um job (entra na fila INPUT) com registros SYSIN opcionais.
+    /// Devolve o número do job, ou 0 se cheio.
+    fn submit(
+        &mut self,
+        name: &[u8; 8],
+        class: u8,
+        priority: u8,
+        steps: u8,
+        sysin_lines: &[&[u8]],
+    ) -> u32 {
         for slot in &mut self.jobs {
             if slot.is_none() {
                 let id = self.next_job_no;
                 self.next_job_no += 1;
+                let sysin = if sysin_lines.is_empty() {
+                    None
+                } else {
+                    let handle = self.spool.alloc(id, b"SYSIN   ", SpoolKind::Sysin);
+                    if let Some(h) = handle {
+                        for line in sysin_lines {
+                            self.spool.write_record(h, line);
+                        }
+                    }
+                    handle
+                };
                 *slot = Some(Job {
                     id,
                     name: *name,
@@ -82,6 +106,8 @@ impl Jes {
                     state: JobState::Input,
                     asid: 0,
                     steps,
+                    sysin,
+                    sysout: None,
                 });
                 return id;
             }
@@ -142,27 +168,54 @@ impl Jes {
         wpad(u32::from(job.priority), 2);
     }
 
-    /// Roda um job até o fim, passando por todos os estados.
+    /// Roda um job até o fim, passando por todos os estados e usando o spool.
     fn dispatch(&mut self, idx: usize) {
         let asid = self.alloc_asid();
+        let (job_id, steps, sysin_handle) = {
+            let job = self.jobs[idx].as_ref().unwrap();
+            (job.id, job.steps, job.sysin)
+        };
+        let sysout_handle = self.spool.alloc(job_id, b"SYSOUT  ", SpoolKind::Sysout);
 
         // INPUT -> ACTIVE
-        self.jobs[idx].as_mut().unwrap().asid = asid;
-        self.jobs[idx].as_mut().unwrap().state = JobState::Active;
-        let steps = self.jobs[idx].as_ref().unwrap().steps;
+        {
+            let job = self.jobs[idx].as_mut().unwrap();
+            job.asid = asid;
+            job.state = JobState::Active;
+            job.sysout = sysout_handle;
+        }
 
         Self::print_prefix(self.jobs[idx].as_ref().unwrap());
         w(b" asid ");
         wpad(u32::from(asid), 2);
         w(b": INPUT -> ACTIVE\n");
 
-        // Execução (simulada): imprime cada passo do job.
+        // Leitura do SYSIN no spool, se houver.
+        if let Some(sh) = sysin_handle {
+            let count = self.spool.record_count(sh);
+            for r in 0..count {
+                if let Some(rec) = self.spool.read_record(sh, r) {
+                    w(b"    SYSIN  > ");
+                    w(rec);
+                    w(b"\n");
+                }
+            }
+        }
+
+        // Execução (simulada): imprime cada passo e grava resultado no SYSOUT.
         for s in 1..=steps {
             w(b"    step ");
             wpad(u32::from(s), 1);
             w(b"/");
             wpad(u32::from(steps), 1);
             w(b" ...\n");
+
+            if let Some(oh) = sysout_handle {
+                let mut line = *b"STEP 0/0 RC=0000";
+                line[5] = b'0' + (s % 10);
+                line[7] = b'0' + (steps % 10);
+                self.spool.write_record(oh, &line);
+            }
         }
 
         // ACTIVE -> OUTPUT (SYSOUT pronto)
@@ -170,12 +223,29 @@ impl Jes {
         Self::print_prefix(self.jobs[idx].as_ref().unwrap());
         w(b": ACTIVE -> OUTPUT (SYSOUT pronto)\n");
 
-        // OUTPUT -> PURGE (libera o address space, remove o job)
+        if let Some(oh) = sysout_handle {
+            let dd = self.spool.ddname(oh).unwrap_or(b"SYSOUT  ");
+            let count = self.spool.record_count(oh);
+            for r in 0..count {
+                if let Some(rec) = self.spool.read_record(oh, r) {
+                    w(b"    ");
+                    w(dd);
+                    w(b"< ");
+                    w(rec);
+                    w(b"\n");
+                }
+            }
+        }
+
+        // OUTPUT -> PURGE (libera o address space, purga o spool, remove o job)
         self.jobs[idx].as_mut().unwrap().state = JobState::Purge;
+        let purged = self.spool.purge_job(job_id);
         Self::print_prefix(self.jobs[idx].as_ref().unwrap());
         w(b": OUTPUT -> PURGE (asid ");
         wpad(u32::from(asid), 2);
-        w(b" liberado)\n\n");
+        w(b" liberado, ");
+        wpad(purged as u32, 1);
+        w(b" spool ds purged)\n\n");
 
         self.free_asid(asid);
         self.jobs[idx] = None;
@@ -189,15 +259,30 @@ impl Jes {
     }
 }
 
-/// Demonstração da Fase 2: submete alguns jobs e roda o escalonador.
+/// Demonstração da Fase 3: submete jobs com SYSIN, grava SYSOUT no spool e purga.
 pub fn run_demo() {
     let mut jes = Jes::new();
-    jes.submit(b"PAYROLL ", b'A', 9, 3);
-    jes.submit(b"BACKUP  ", b'B', 3, 2);
-    jes.submit(b"REPORTS ", b'A', 6, 2);
+    jes.submit(
+        b"PAYROLL ",
+        b'A',
+        9,
+        3,
+        &[b"PGM=PAYCALC,REGION=4M", b"MONTH=2026-12"],
+    );
+    jes.submit(b"BACKUP  ", b'B', 3, 2, &[b"PGM=ADRDSSU,DUMP=FULL"]);
+    jes.submit(b"REPORTS ", b'A', 6, 2, &[b"PGM=SORT,FIELDS=(1,8,CH,A)"]);
 
-    w(b"\n[JES] 3 jobs submetidos (fila INPUT).\n");
+    w(b"\n[JES] 3 jobs submetidos (fila INPUT, spool ");
+    wpad(jes.spool.used_slots() as u32, 1);
+    w(b"/");
+    wpad(jes.spool.total_slots() as u32, 2);
+    w(b" ds).\n");
     w(b"[JES] Escalonamento batch por prioridade (maior primeiro):\n\n");
     jes.run();
-    w(b"[fase 2] address spaces + escalonamento + estados: OK\n");
+    w(b"[JES] Spool apos PURGE: ");
+    wpad(jes.spool.used_slots() as u32, 1);
+    w(b"/");
+    wpad(jes.spool.total_slots() as u32, 2);
+    w(b" ds em uso.\n");
+    w(b"[fase 3] JES + spool (SYSIN/SYSOUT) + ciclo de vida: OK\n");
 }

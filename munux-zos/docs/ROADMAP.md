@@ -1,6 +1,6 @@
 # Roadmap — Munux z/OS
 
-> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 2 concluída** —
+> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 3 concluída** —
 > boota no `qemu-system-s390x` (z/Architecture), imprime pelo console SCLP e roda um JES
 > que escalona jobs por prioridade pela máquina de estados. Legenda: **`[x]`** feito e
 > validado · **`[ ]`** a fazer.
@@ -14,7 +14,7 @@
 | **0** | Decisão de arquitetura                | ✅ decidida: s390x autêntico          |
 | **1** | Boot mínimo + console                 | ✅ boota + banner SCLP no QEMU        |
 | **2** | Address Spaces + escalonamento de jobs | ✅ JES demo no QEMU                   |
-| **3** | JES: fila de jobs + spool              | ⬜ a fazer                            |
+| **3** | JES: fila de jobs + spool              | ✅ concluída                          |
 | **4** | JCL: parser de job control             | ⬜ a fazer                            |
 | **5** | Datasets (PS/PDS) + catálogo          | ⬜ a fazer                            |
 | **6** | ENQ/DEQ (serialização)               | ⬜ a fazer                            |
@@ -63,10 +63,10 @@
 
 ## Fase 3 — JES (Job Entry Subsystem)
 
-- [ ] Fila de entrada (INPUT queue)
-- [ ] Área de spool (SYSIN/SYSOUT)
-- [ ] Ciclo de vida do job orquestrado pelo JES
-- [ ] Numeração de jobs (`JOBnnnnn`) + reader/writer de spool
+- [x] Fila de entrada (INPUT queue)
+- [x] Área de spool (SYSIN/SYSOUT)
+- [x] Ciclo de vida do job orquestrado pelo JES
+- [x] Numeração de jobs (`JOBnnnnn`) + reader/writer de spool
 
 ## Fase 4 — JCL (Job Control Language)
 
