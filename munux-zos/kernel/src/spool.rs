@@ -146,3 +146,47 @@ impl Spool {
         MAX_SPOOL_DATASETS
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alloc_write_read_and_purge_cycle() {
+        let mut spool = Spool::new();
+        assert_eq!(spool.used_slots(), 0);
+
+        let h_in = spool.alloc(1, b"SYSIN   ", SpoolKind::Sysin).unwrap();
+        let h_out = spool.alloc(1, b"SYSOUT  ", SpoolKind::Sysout).unwrap();
+        assert_eq!(spool.used_slots(), 2);
+
+        assert!(spool.write_record(h_in, b"SORT FIELDS=(1,8,CH,A)"));
+        assert!(spool.write_record(h_out, b"STEP 1/1 RC=0000"));
+        assert_eq!(spool.record_count(h_in), 1);
+        assert_eq!(
+            spool.read_record(h_in, 0),
+            Some(&b"SORT FIELDS=(1,8,CH,A)"[..])
+        );
+        assert_eq!(spool.read_record(h_out, 0), Some(&b"STEP 1/1 RC=0000"[..]));
+        assert_eq!(spool.ddname(h_out), Some(b"SYSOUT  "));
+
+        assert_eq!(spool.purge_job(1), 2);
+        assert_eq!(spool.used_slots(), 0);
+        assert_eq!(spool.read_record(h_in, 0), None);
+    }
+
+    #[test]
+    fn truncates_long_records_and_enforces_max_records() {
+        let mut spool = Spool::new();
+        let h = spool.alloc(2, b"SYSOUT  ", SpoolKind::Sysout).unwrap();
+
+        let long_line = [b'X'; 120];
+        assert!(spool.write_record(h, &long_line));
+        assert_eq!(spool.read_record(h, 0).unwrap().len(), MAX_RECORD_LEN);
+
+        for _ in 1..MAX_RECORDS_PER_DS {
+            assert!(spool.write_record(h, b"OK"));
+        }
+        assert!(!spool.write_record(h, b"OVERFLOW"));
+    }
+}

@@ -16,6 +16,7 @@
 
 use core::panic::PanicInfo;
 
+mod jcl;
 mod jes;
 mod spool;
 

@@ -1,6 +1,6 @@
 # Roadmap — Munux z/OS
 
-> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 3 concluída** —
+> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 4 concluída** —
 > boota no `qemu-system-s390x` (z/Architecture), imprime pelo console SCLP e roda um JES
 > que escalona jobs por prioridade pela máquina de estados. Legenda: **`[x]`** feito e
 > validado · **`[ ]`** a fazer.
@@ -15,7 +15,7 @@
 | **1** | Boot mínimo + console                 | ✅ boota + banner SCLP no QEMU        |
 | **2** | Address Spaces + escalonamento de jobs | ✅ JES demo no QEMU                   |
 | **3** | JES: fila de jobs + spool              | ✅ concluída                          |
-| **4** | JCL: parser de job control             | ⬜ a fazer                            |
+| **4** | JCL: parser de job control             | ✅ concluída                          |
 | **5** | Datasets (PS/PDS) + catálogo          | ⬜ a fazer                            |
 | **6** | ENQ/DEQ (serialização)               | ⬜ a fazer                            |
 | **7** | 🌉 Ponte MJP (servidor)                | ⬜ a fazer                            |
@@ -70,9 +70,9 @@
 
 ## Fase 4 — JCL (Job Control Language)
 
-- [ ] Parser dos statements essenciais: `//JOB`, `//EXEC`, `//DD`
-- [ ] Resolução de *steps* + alocação de DDs por step
-- [ ] Códigos de retorno por step (`COND=` mais adiante)
+- [x] Parser dos statements essenciais: `//JOB`, `//EXEC`, `//DD`
+- [x] Resolução de *steps* + alocação de DDs por step
+- [x] Códigos de retorno por step (`COND=` mais adiante)
 
 ## Fase 5 — Datasets
 

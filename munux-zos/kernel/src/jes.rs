@@ -13,6 +13,7 @@
 
 use crate::console_write as w;
 use crate::console_write_u32_pad as wpad;
+use crate::jcl::{self, DdTarget, ExecStep, MAX_STEPS};
 use crate::spool::{Spool, SpoolKind};
 
 const MAX_ASID: usize = 8;
@@ -46,6 +47,7 @@ struct Job {
     steps: u8, // simulação de trabalho: número de passos
     sysin: Option<usize>,
     sysout: Option<usize>,
+    jcl_steps: [Option<ExecStep>; MAX_STEPS],
 }
 
 /// O subsistema de entrada de jobs: pool de address spaces, fila de jobs e spool.
@@ -108,6 +110,56 @@ impl Jes {
                     steps,
                     sysin,
                     sysout: None,
+                    jcl_steps: [None; MAX_STEPS],
+                });
+                return id;
+            }
+        }
+        0
+    }
+
+    /// Submete um deck JCL completo: faz parse de `//JOB`, `//EXEC`, `//DD`
+    /// e captura linhas inline de `DD *` para o spool `SYSIN`.
+    fn submit_jcl(&mut self, source: &[u8]) -> u32 {
+        let Ok(parsed) = jcl::parse(source) else {
+            w(b"[JCL] erro ao interpretar JCL\n");
+            return 0;
+        };
+
+        for slot in &mut self.jobs {
+            if slot.is_none() {
+                let id = self.next_job_no;
+                self.next_job_no += 1;
+
+                // Coleta linhas inline (não começam com "//" nem "/*") para SYSIN.
+                let mut sysin: Option<usize> = None;
+                for raw in source.split(|&b| b == b'\n') {
+                    let mut line = raw;
+                    if let Some(&b'\r') = line.last() {
+                        line = &line[..line.len() - 1];
+                    }
+                    if line.is_empty() || line.starts_with(b"//") || line == b"/*" {
+                        continue;
+                    }
+                    if sysin.is_none() {
+                        sysin = self.spool.alloc(id, b"SYSIN   ", SpoolKind::Sysin);
+                    }
+                    if let Some(h) = sysin {
+                        self.spool.write_record(h, line);
+                    }
+                }
+
+                *slot = Some(Job {
+                    id,
+                    name: parsed.jobname,
+                    class: parsed.class,
+                    priority: parsed.prty,
+                    state: JobState::Input,
+                    asid: 0,
+                    steps: parsed.step_count as u8,
+                    sysin,
+                    sysout: None,
+                    jcl_steps: parsed.steps,
                 });
                 return id;
             }
@@ -171,9 +223,9 @@ impl Jes {
     /// Roda um job até o fim, passando por todos os estados e usando o spool.
     fn dispatch(&mut self, idx: usize) {
         let asid = self.alloc_asid();
-        let (job_id, steps, sysin_handle) = {
+        let (job_id, steps, sysin_handle, jcl_steps) = {
             let job = self.jobs[idx].as_ref().unwrap();
-            (job.id, job.steps, job.sysin)
+            (job.id, job.steps, job.sysin, job.jcl_steps)
         };
         let sysout_handle = self.spool.alloc(job_id, b"SYSOUT  ", SpoolKind::Sysout);
 
@@ -202,13 +254,44 @@ impl Jes {
             }
         }
 
-        // Execução (simulada): imprime cada passo e grava resultado no SYSOUT.
+        // Execução: se veio de JCL, mostra steps/DDs reais; senão, executa passos simples.
         for s in 1..=steps {
-            w(b"    step ");
-            wpad(u32::from(s), 1);
-            w(b"/");
-            wpad(u32::from(steps), 1);
-            w(b" ...\n");
+            let step_idx = usize::from(s - 1);
+            if let Some(step) = jcl_steps.get(step_idx).copied().flatten() {
+                w(b"    step ");
+                w(&step.stepname);
+                w(b" PGM=");
+                w(&step.pgm);
+                w(b" RC=");
+                wpad(u32::from(step.rc), 4);
+                w(b"\n");
+
+                for dd in step.dds.iter().take(step.dd_count).flatten() {
+                    w(b"      DD ");
+                    w(&dd.ddname);
+                    w(b" -> ");
+                    match dd.target {
+                        DdTarget::Sysout(cls) => {
+                            w(b"SYSOUT(");
+                            w(&[cls]);
+                            w(b")");
+                        }
+                        DdTarget::Sysin => w(b"SYSIN(*)"),
+                        DdTarget::Dummy => w(b"DUMMY"),
+                        DdTarget::Dsn { name, len } => {
+                            w(b"DSN=");
+                            w(&name[..len]);
+                        }
+                    }
+                    w(b"\n");
+                }
+            } else {
+                w(b"    step ");
+                wpad(u32::from(s), 1);
+                w(b"/");
+                wpad(u32::from(steps), 1);
+                w(b" ...\n");
+            }
 
             if let Some(oh) = sysout_handle {
                 let mut line = *b"STEP 0/0 RC=0000";
@@ -259,7 +342,7 @@ impl Jes {
     }
 }
 
-/// Demonstração da Fase 3: submete jobs com SYSIN, grava SYSOUT no spool e purga.
+/// Demonstração das Fases 3 e 4: submete jobs (incluindo deck JCL) e roda no JES.
 pub fn run_demo() {
     let mut jes = Jes::new();
     jes.submit(
@@ -270,7 +353,20 @@ pub fn run_demo() {
         &[b"PGM=PAYCALC,REGION=4M", b"MONTH=2026-12"],
     );
     jes.submit(b"BACKUP  ", b'B', 3, 2, &[b"PGM=ADRDSSU,DUMP=FULL"]);
-    jes.submit(b"REPORTS ", b'A', 6, 2, &[b"PGM=SORT,FIELDS=(1,8,CH,A)"]);
+
+    let sample_jcl = b"\
+//* JOB DE DEMONSTRACAO FASE 4
+//REPORTS  JOB CLASS=A,PRTY=12
+//STEP1    EXEC PGM=SORT
+//SORTIN   DD DSN=MUNUX.PAYROLL.DATA,DISP=SHR
+//SORTOUT  DD SYSOUT=*
+//SYSIN    DD *
+SORT FIELDS=(1,8,CH,A)
+/*
+//STEP2    EXEC PGM=IEFBR14
+//AUDIT    DD DUMMY
+";
+    jes.submit_jcl(sample_jcl);
 
     w(b"\n[JES] 3 jobs submetidos (fila INPUT, spool ");
     wpad(jes.spool.used_slots() as u32, 1);
@@ -284,5 +380,5 @@ pub fn run_demo() {
     w(b"/");
     wpad(jes.spool.total_slots() as u32, 2);
     w(b" ds em uso.\n");
-    w(b"[fase 3] JES + spool (SYSIN/SYSOUT) + ciclo de vida: OK\n");
+    w(b"[fase 4] JCL (//JOB, //EXEC, //DD) + steps + RC: OK\n");
 }
