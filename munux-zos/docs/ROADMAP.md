@@ -1,6 +1,6 @@
 # Roadmap — Munux z/OS
 
-> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 4 concluída** —
+> Flavor **inspirado em mainframe** do ecossistema Munux. Status: **Fase 5 concluída** —
 > boota no `qemu-system-s390x` (z/Architecture), imprime pelo console SCLP e roda um JES
 > que escalona jobs por prioridade pela máquina de estados. Legenda: **`[x]`** feito e
 > validado · **`[ ]`** a fazer.
@@ -16,7 +16,7 @@
 | **2** | Address Spaces + escalonamento de jobs | ✅ JES demo no QEMU                   |
 | **3** | JES: fila de jobs + spool              | ✅ concluída                          |
 | **4** | JCL: parser de job control             | ✅ concluída                          |
-| **5** | Datasets (PS/PDS) + catálogo          | ⬜ a fazer                            |
+| **5** | Datasets (PS/PDS) + catálogo          | ✅ concluída                          |
 | **6** | ENQ/DEQ (serialização)               | ⬜ a fazer                            |
 | **7** | 🌉 Ponte MJP (servidor)                | ⬜ a fazer                            |
 | **8** | SMF (auditoria)                        | ⬜ futuro                             |
@@ -76,10 +76,10 @@
 
 ## Fase 5 — Datasets
 
-- [ ] **PS** (Physical Sequential) — orientado a registro, não byte-stream
-- [ ] **PDS** (Partitioned) — diretório + *members*
-- [ ] **DSN** hierárquico + catálogo (DSN → localização física)
-- [ ] Camada sobre o storage da arquitetura escolhida (Fase 0)
+- [x] **PS** (Physical Sequential) — orientado a registro, não byte-stream
+- [x] **PDS** (Partitioned) — diretório + *members*
+- [x] **DSN** hierárquico + catálogo (DSN → localização física)
+- [x] Camada sobre o storage da arquitetura escolhida (Fase 0)
 
 ## Fase 6 — ENQ/DEQ (serialização)
 

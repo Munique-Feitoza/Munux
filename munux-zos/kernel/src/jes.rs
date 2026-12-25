@@ -13,6 +13,7 @@
 
 use crate::console_write as w;
 use crate::console_write_u32_pad as wpad;
+use crate::dataset::{Catalog, DsOrg};
 use crate::jcl::{self, DdTarget, ExecStep, MAX_STEPS};
 use crate::spool::{Spool, SpoolKind};
 
@@ -50,11 +51,12 @@ struct Job {
     jcl_steps: [Option<ExecStep>; MAX_STEPS],
 }
 
-/// O subsistema de entrada de jobs: pool de address spaces, fila de jobs e spool.
+/// O subsistema de entrada de jobs: pool de address spaces, fila, spool e catálogo.
 struct Jes {
     spaces: [AddressSpace; MAX_ASID],
     jobs: [Option<Job>; MAX_JOBS],
     spool: Spool,
+    catalog: Catalog,
     next_job_no: u32,
 }
 
@@ -71,6 +73,7 @@ impl Jes {
             spaces,
             jobs: [None; MAX_JOBS],
             spool: Spool::new(),
+            catalog: Catalog::new(),
             next_job_no: 1,
         }
     }
@@ -280,7 +283,30 @@ impl Jes {
                         DdTarget::Dummy => w(b"DUMMY"),
                         DdTarget::Dsn { name, len } => {
                             w(b"DSN=");
-                            w(&name[..len]);
+                            let dsn = &name[..len];
+                            w(dsn);
+                            if let Some(entry) = self.catalog.locate(dsn) {
+                                w(b" [VOL=");
+                                w(&entry.volser);
+                                match entry.dsorg {
+                                    DsOrg::Ps => {
+                                        w(b" PS ");
+                                        wpad(entry.record_count as u32, 1);
+                                        w(b" rec]");
+                                        if let Some(first) = self.catalog.read_ps(entry.handle, 0) {
+                                            w(b"\n        rec[0]: ");
+                                            w(first);
+                                        }
+                                    }
+                                    DsOrg::Pds => {
+                                        w(b" PDS ");
+                                        wpad(entry.record_count as u32, 1);
+                                        w(b" mem]");
+                                    }
+                                }
+                            } else {
+                                w(b" [NOT CATALOGED]");
+                            }
                         }
                     }
                     w(b"\n");
@@ -342,9 +368,32 @@ impl Jes {
     }
 }
 
-/// Demonstração das Fases 3 e 4: submete jobs (incluindo deck JCL) e roda no JES.
+/// Demonstração das Fases 3, 4 e 5: catálogo DSN (PS/PDS), JCL e JES.
 pub fn run_demo() {
     let mut jes = Jes::new();
+
+    if let Some(h) = jes
+        .catalog
+        .alloc(b"MUNUX.PAYROLL.DATA", b"MUNX01", DsOrg::Ps)
+    {
+        jes.catalog.write_ps(h, b"EMP001 MUNIQUE 5000");
+        jes.catalog.write_ps(h, b"EMP002 CARLOS  4200");
+    }
+    if let Some(h) = jes.catalog.alloc(b"MUNUX.PROCLIB", b"SYS001", DsOrg::Pds) {
+        jes.catalog
+            .write_pds_member(h, b"PAYPROC", b"//STEP1 EXEC PGM=PAYCALC");
+        if let Some(line) = jes.catalog.read_pds_member(h, b"PAYPROC", 0) {
+            w(b"\n[CAT] MUNUX.PROCLIB(PAYPROC): ");
+            w(line);
+        }
+    }
+
+    w(b"\n[CAT] ");
+    wpad(jes.catalog.used() as u32, 1);
+    w(b"/");
+    wpad(jes.catalog.capacity() as u32, 2);
+    w(b" datasets catalogados (PS/PDS).\n");
+
     jes.submit(
         b"PAYROLL ",
         b'A',
@@ -355,7 +404,7 @@ pub fn run_demo() {
     jes.submit(b"BACKUP  ", b'B', 3, 2, &[b"PGM=ADRDSSU,DUMP=FULL"]);
 
     let sample_jcl = b"\
-//* JOB DE DEMONSTRACAO FASE 4
+//* JOB DE DEMONSTRACAO FASE 4/5
 //REPORTS  JOB CLASS=A,PRTY=12
 //STEP1    EXEC PGM=SORT
 //SORTIN   DD DSN=MUNUX.PAYROLL.DATA,DISP=SHR
@@ -368,7 +417,7 @@ SORT FIELDS=(1,8,CH,A)
 ";
     jes.submit_jcl(sample_jcl);
 
-    w(b"\n[JES] 3 jobs submetidos (fila INPUT, spool ");
+    w(b"[JES] 3 jobs submetidos (fila INPUT, spool ");
     wpad(jes.spool.used_slots() as u32, 1);
     w(b"/");
     wpad(jes.spool.total_slots() as u32, 2);
@@ -380,5 +429,5 @@ SORT FIELDS=(1,8,CH,A)
     w(b"/");
     wpad(jes.spool.total_slots() as u32, 2);
     w(b" ds em uso.\n");
-    w(b"[fase 4] JCL (//JOB, //EXEC, //DD) + steps + RC: OK\n");
+    w(b"[fase 5] Datasets (PS/PDS) + catalogo DSN + JCL/JES: OK\n");
 }
